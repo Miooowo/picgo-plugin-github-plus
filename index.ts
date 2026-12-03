@@ -161,7 +161,7 @@ const config = (ctx: picgo): PluginConfig[] => {
     },
     {
       name: 'token',
-      type: 'input',
+      type: 'password',
       default: userConfig.token || '',
       required: true
     },
