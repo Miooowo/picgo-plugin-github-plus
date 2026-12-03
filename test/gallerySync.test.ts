@@ -38,6 +38,22 @@ describe('galleryItemsToInsert', () => {
       repoPath: 'probably_stolen/large/b.webp'
     })
   })
+
+  it('reads the data array returned by PicGo 3 galleryDB.get', () => {
+    const added = galleryItemsToInsert([{
+      repoPath: 'probably_stolen/a.png',
+      sha: 's1',
+      imgUrl: 'https://cdn.example/a.png'
+    }, {
+      repoPath: 'probably_stolen/b.png',
+      sha: 's2',
+      imgUrl: 'https://cdn.example/b.png'
+    }], {
+      total: 1,
+      data: [{ imgUrl: 'https://cdn.example/a.png' }]
+    }, () => 'id-1')
+    expect(added.map(item => item.fileName)).toEqual(['b.png'])
+  })
 })
 
 describe('repoPathFromItem', () => {

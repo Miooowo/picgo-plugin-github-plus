@@ -30,12 +30,18 @@ export function normalizeUrl (url: string) {
   return trimSlash(stripQuery(url))
 }
 
+function asGalleryList (existing: GalleryFile[] | { total?: number; data?: GalleryFile[] } | null | undefined): GalleryFile[] {
+  if (Array.isArray(existing)) return existing
+  if (existing && Array.isArray(existing.data)) return existing.data
+  return []
+}
+
 export function galleryItemsToInsert (
   remote: RemoteImage[],
-  existing: GalleryFile[],
+  existing: GalleryFile[] | { total?: number; data?: GalleryFile[] } | null | undefined,
   createId: () => string
 ) {
-  const known = new Set(existing.map(item => normalizeUrl(item.imgUrl || '')))
+  const known = new Set(asGalleryList(existing).map(item => normalizeUrl(item.imgUrl || '')))
   return remote
     .filter(item => item.imgUrl && !known.has(normalizeUrl(item.imgUrl)))
     .map(item => {
@@ -47,7 +53,9 @@ export function galleryItemsToInsert (
         type: 'githubPlus',
         id: createId(),
         sha: item.sha,
-        repoPath: item.repoPath
+        repoPath: item.repoPath,
+        createdAt: Date.now(),
+        updatedAt: Date.now()
       }
     })
 }
@@ -87,7 +95,7 @@ export function isImagePath (filePath: string) {
 export async function syncRemoteGallery (options: {
   blobs: { path: string; sha: string }[]
   toUrl: (repoPath: string) => string
-  gallery: GalleryFile[]
+  gallery: GalleryFile[] | { total?: number; data?: GalleryFile[] }
   insertMany: (items: GalleryFile[]) => Promise<unknown>
   createId?: () => string
 }) {
