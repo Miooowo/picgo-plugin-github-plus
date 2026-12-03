@@ -1,5 +1,6 @@
 import Octokit from '@octokit/rest'
 import { getNow, pathJoin } from './helper'
+import { isImagePath, isUnderBasePath } from './gallerySync'
 import { PluginConfig, ImgType } from './interface'
 import urlJoin from 'url-join'
 import { ImgInfo } from 'picgo/dist/utils/interfaces'
@@ -40,7 +41,53 @@ export class Octo {
   get isGithub() {
     return this.origin === 'github'
   }
-  async getTree (sha): Promise<{ path: string; sha: string }[]> {
+  async listImageBlobs (): Promise<{ path: string; sha: string }[]> {
+    const { owner, repo } = this
+    const listed = await this.octokit.git.getTree({
+      owner,
+      repo,
+      tree_sha: this.branch,
+      recursive: 1
+    })
+    const tree = listed.data.tree || []
+    const base = this.path || ''
+    const baseName = base.replace(/^\/+|\/+$/g, '')
+    if (baseName && !tree.some(item => item.path === baseName || (item.path && item.path.startsWith(baseName + '/')))) {
+      throw new Error(`Can't find ${base}`)
+    }
+    return tree
+      .filter(item => item.type === 'blob' && isImagePath(item.path) && isUnderBasePath(item.path, base))
+      .map(item => ({ path: item.path, sha: item.sha }))
+  }
+  async deleteRepoPath (repoPath: string) {
+    const { owner, repo, branch } = this
+    let sha = ''
+    try {
+      const found = await this.octokit.repos.getContents({
+        owner,
+        repo,
+        path: repoPath,
+        ref: branch
+      })
+      const data = found.data
+      if (!data || Array.isArray(data) || !data.sha) {
+        throw new Error(`Can't delete ${repoPath}`)
+      }
+      sha = data.sha
+    } catch (error) {
+      if (error && (error as { status?: number }).status === 404) return
+      throw error
+    }
+    await this.octokit.repos.deleteFile({
+      owner,
+      repo,
+      branch,
+      path: repoPath,
+      sha,
+      message: `Deleted ${repoPath} by PicGo - ${getNow()}`
+    })
+  }
+  async getTree (sha): Promise<{ path: string; sha: string; type?: string }[]> {
     const { owner, repo } = this
     const d = await this.octokit.git.getTree({
       owner,
@@ -153,6 +200,14 @@ export class Octo {
       message: `Deleted ${img.fileName} by PicGo - ${getNow()}`,
       sha: img.sha
     })
+  }
+  parseRepoUrl (repoPath: string) {
+    const file = (repoPath || '').replace(/\\/g, '/').replace(/^\/+/, '')
+    const { origin, owner, repo, customUrl, branch } = this
+    if (customUrl) return urlJoin(customUrl, file)
+    return origin === 'github'
+      ? urlJoin('https://raw.githubusercontent.com/', owner, repo, branch, file)
+      : urlJoin('https://gitee.com', owner, repo, 'raw', branch, file)
   }
   parseUrl (fileName) {
     const { origin, owner, repo, path, customUrl, branch } = this

@@ -1,120 +1,71 @@
 import picgo from 'picgo'
 import { getIns } from './lib/octokit'
 import { PluginConfig } from 'picgo/dist/utils/interfaces'
-import { getNow, zip, unzip } from './lib/helper'
+import { getNow } from './lib/helper'
+import { removeRemoteFiles, syncRemoteGallery } from './lib/gallerySync'
 import { ImgType, PluginConfig as PlusConfig } from './lib/interface'
 const PluginName = 'picgo-plugin-github-plus'
 const UploaderName = 'githubPlus'
-function initOcto (ctx: picgo) {
-  const options: PlusConfig = ctx.getConfig('picBed.githubPlus')
-  if (!options) {
-    throw new Error("Can't find github-plus config")
+function readHostConfig (ctx: picgo): PlusConfig {
+  const uploaderConfig = (ctx as any).uploaderConfig
+  const candidates = [
+    ctx.getConfig('picBed.githubPlus'),
+    uploaderConfig && uploaderConfig.getActiveConfig && uploaderConfig.getActiveConfig('githubPlus'),
+    ctx.getConfig('picBed.github')
+  ]
+  for (let i = 0; i < candidates.length; i++) {
+    const item = candidates[i]
+    if (item && item.repo && item.token) return item
   }
-  const ins = getIns(options)
-  return ins
+  throw new Error("Can't find github-plus config")
+}
+
+function initOcto (ctx: picgo) {
+  return getIns(readHostConfig(ctx))
 }
 
 function notic (showNotification: Function, title: string, body?: string) {
+  if (typeof showNotification !== 'function') return
   showNotification({
     title: 'GithubPlus: ' + title,
     body
   })
 }
 
-const SyncGithubMenu = {
-  label: 'Sync origin',
-  async handle (ctx: picgo, { showNotification }) {
+const SyncRemoteMenu = {
+  label: '同步远程图片',
+  async handle (ctx: picgo, guiApi) {
+    const notify = guiApi && guiApi.showNotification
     const octokit = initOcto(ctx)
-    notic(showNotification, 'Sync origin...')
-    const githubDataJson = await octokit.getDataJson().catch(e => {
-      ctx.log.error(e)
-      notic(showNotification, 'Error at load dataJson', e.message)
-      throw e
-    })
-    // FIXME: 新版本可能拿不到uploaded, 加个默认
-    const uploaded: ImgType[] = ctx.getConfig('uploaded') || []
-    const localDataJson = {
-      data: uploaded.filter(each => each.type === UploaderName).map(zip),
-      lastSync: (ctx.getConfig(PluginName) || {}).lastSync
-    }
-    const { sha, lastSync, data } = githubDataJson
-    if (localDataJson.lastSync > lastSync) {
-      try {
-        if (sha) {
-          await octokit.updateDataJson({
-            data: localDataJson,
-            sha
-          })
-        } else {
-          await octokit.createDataJson(localDataJson)
-        }
-      } catch (e) {
-        ctx.log.error(e)
-        notic(showNotification, 'Error at sync origin', e.message)
-        throw e
-      }
-    } else {
-      const newUploaded = data
-        .map(each => {
-          const obj = unzip(each)
-          return {
-            ...obj,
-            type: UploaderName,
-            imgUrl: octokit.parseUrl(obj.fileName)
-          }
-        })
-        .concat(uploaded.filter(each => each.type !== UploaderName))
-      ctx.saveConfig({
-        uploaded: newUploaded,
-        [PluginName]: {
-          lastSync
-        }
-      })
-    }
-    notic(showNotification, 'Sync successful', 'Succeed to sync origin. Please reload PicGo')
-  }
-}
-
-const PullGithubMenu = {
-  label: 'Pull origin',
-  handle: async (ctx: picgo, { showNotification }) => {
-    const octokit = initOcto(ctx)
-    notic(showNotification, 'Pull img from origin...')
+    notic(notify, '正在同步远程图片')
     try {
-      const { tree } = await octokit.getPathTree()
-      const imgList: ImgType[] = tree
-        .filter(each => /\.(jpg|png|jpeg|gif|webp)$/.test(each.path))
-        .map(each => {
-          const unzipImg = unzip({
-            f: each.path,
-            s: each.sha
-          })
-          return {
-            ...unzipImg,
-            type: UploaderName,
-            imgUrl: octokit.parseUrl(each.path)
+      const blobs = await octokit.listImageBlobs()
+      const gallery = guiApi && guiApi.galleryDB
+        ? await guiApi.galleryDB.get()
+        : (ctx.getConfig('uploaded') || [])
+      const result = await syncRemoteGallery({
+        blobs,
+        toUrl: (repoPath) => octokit.parseRepoUrl(repoPath),
+        gallery: gallery || [],
+        insertMany: async (items) => {
+          if (guiApi && guiApi.galleryDB) {
+            await guiApi.galleryDB.insertMany(items)
+            return
           }
-        })
-      const uploaded: ImgType[] = (ctx
-        .getConfig('uploaded') || [])
-        .filter(each => each.type !== UploaderName)
-      uploaded.unshift(...imgList)
-      ctx.saveConfig({
-        uploaded,
-        [PluginName]: {
-          lastSync: getNow()
+          const uploaded = ctx.getConfig('uploaded') || []
+          ctx.saveConfig({ uploaded: items.concat(uploaded) })
         }
       })
-      notic(showNotification, 'Pull successful', 'Succeed to pull from origin, Please reload PicGo')
+      notic(notify, '同步完成', `新增 ${result.added} 张，远程共 ${result.remote} 张`)
     } catch (e) {
       ctx.log.error(e)
-      notic(showNotification, 'Error at pull from origin', e.message)
+      notic(notify, '同步失败', e.message)
     }
   }
 }
 
 const guiMenu = ctx => {
-  return [SyncGithubMenu, PullGithubMenu]
+  return [SyncRemoteMenu]
 }
 
 const handle = async (ctx: picgo) => {
@@ -160,35 +111,33 @@ const handle = async (ctx: picgo) => {
   return ctx
 }
 
-async function onRemove (files: ImgType[], { showNotification }) {
-  // console.log('1111 =?', this)
-  const rms = files.filter(each => each.type === UploaderName)
-  if (rms.length === 0) return
-  const self: picgo = this
-  const ins = initOcto(self)
-  const fail = []
-  for (let i = 0; i < rms.length; i++) {
-    const each = rms[i]
-    await ins.removeFile(each).catch((e) => {
-      self.log.error(e)
-      fail.push(each)
-    })
+async function onRemove (ctx: picgo, files: ImgType[], guiApi) {
+  const notify = guiApi && guiApi.showNotification
+  let config: PlusConfig
+  try {
+    config = readHostConfig(ctx)
+  } catch (e) {
+    return
   }
-  if (fail.length) {
-    // 确保主线程已经把文件从data.json删掉
-    const uploaded: ImgType[] = self.getConfig('uploaded') || []
-    uploaded.unshift(...fail)
-    self.saveConfig({
-      uploaded,
-      [PluginName]: {
-        lastSync: getNow()
+  const ins = getIns(config)
+  const result = await removeRemoteFiles(files || [], config, {
+    deleteRepoFile: (repoPath) => ins.deleteRepoPath(repoPath),
+    insert: async (file) => {
+      if (guiApi && guiApi.galleryDB) {
+        await guiApi.galleryDB.insert(file)
+        return
       }
-    })
-  }
+      const uploaded = ctx.getConfig('uploaded') || []
+      uploaded.unshift(file)
+      ctx.saveConfig({ uploaded })
+    }
+  })
+  if (result.deleted === 0 && result.failed === 0) return
+  result.failed && ctx.log.error(new Error(`GithubPlus failed to delete ${result.failed} file(s)`))
   notic(
-    showNotification,
+    notify,
     '删除提示',
-    fail.length === 0 ? '成功同步删除' : `删除失败${fail.length}个`
+    result.failed === 0 ? '已同步删除远程图片' : `删除失败 ${result.failed} 个，已恢复到相册`
   )
 }
 
@@ -266,7 +215,7 @@ export = (ctx: picgo) => {
     // if (!githubPlus.token) return
     // authenticate(githubPlus.token)
     ctx.helper.uploader.register(UploaderName, { handle, config })
-    ctx.on('remove', onRemove)
+    ctx.on('remove', (files, guiApi) => onRemove(ctx, files, guiApi))
   }
   return {
     register,

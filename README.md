@@ -2,11 +2,10 @@
 
 plugin for [PicGo](https://github.com/Molunerfinn/PicGo)
 
-- Sync `uploaded` with github use `data.json`
-- Sync `remove` action
-- Pull `img` info from github
+- Pull remote images into the PicGo album (`galleryDB` on PicGo 2.3+, including PicGo 3)
+- Delete the remote file when that image is removed from the album
 
-**Don't edit `lastSync`**
+The plugin reads `picBed.githubPlus` when it is configured. Otherwise it uses the active GitHub uploader config (`picBed.github`), so an existing PicGo 3 GitHub setting keeps working.
 
 ## Usage
 
@@ -25,8 +24,9 @@ makesure the `customUrl` can access your `repo`
 
 ### Menu
 
-- Sync origin: Just sync `data.json` (use latest updated)
-- Pull origin: Pull all `img` info from origin (**force** and **override** local `data.json`)
+- 同步远程图片: list every image under `path`, including subfolders, and add the ones that are not already in the album. Existing album entries are left in place.
+
+Deleting an album image whose uploader is `githubPlus` or `github` also deletes that file from the repository. If the remote delete fails, the album entry is put back.
 
 ## Support gitee
 

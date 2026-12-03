@@ -203,6 +203,72 @@ describe('test api', () => {
       .reply(200, {})
     await ins.removeFile({ sha, fileName } as any)
   })
+  it('lists images recursively under the configured path', async () => {
+    clearIns()
+    const local = getIns({
+      repo: 'zwingz/imgur',
+      path: 'probably_stolen',
+      branch: 'main',
+      token: 't'
+    } as any)
+    local.octokit.git.getTree = (async (params) => {
+      expect(params.recursive).toEqual(1)
+      expect(params.tree_sha).toEqual('main')
+      return {
+        data: {
+          tree: [
+            { path: 'probably_stolen', type: 'tree', sha: 'dir' },
+            { path: 'probably_stolen/original/a.png', type: 'blob', sha: 's1' },
+            { path: 'probably_stolen/large/b.webp', type: 'blob', sha: 's2' },
+            { path: 'other/c.png', type: 'blob', sha: 's3' },
+            { path: 'probably_stolen/data.json', type: 'blob', sha: 's4' }
+          ]
+        }
+      }
+    }) as any
+    const images = await local.listImageBlobs()
+    expect(images).toEqual([
+      { path: 'probably_stolen/original/a.png', sha: 's1' },
+      { path: 'probably_stolen/large/b.webp', sha: 's2' }
+    ])
+  })
+  it('ignores a missing file when deleting', async () => {
+    clearIns()
+    const local = getIns({
+      repo: 'zwingz/imgur',
+      branch: 'main',
+      token: 't'
+    } as any)
+    local.octokit.repos.getContents = (async () => {
+      const error = new Error('Not Found') as any
+      error.status = 404
+      throw error
+    }) as any
+    local.octokit.repos.deleteFile = (async () => {
+      throw new Error('should not delete')
+    }) as any
+    await expect(local.deleteRepoPath('missing.png')).resolves.toBeUndefined()
+  })
+  it('deletes a nested file with the blob sha', async () => {
+    clearIns()
+    const local = getIns({
+      repo: 'zwingz/imgur',
+      branch: 'main',
+      token: 't'
+    } as any)
+    local.octokit.repos.getContents = (async (params) => {
+      expect(params.path).toEqual('probably_stolen/original/a.png')
+      expect(params.ref).toEqual('main')
+      return { data: { sha: 'blobsha', type: 'file' } }
+    }) as any
+    local.octokit.repos.deleteFile = (async (params) => {
+      expect(params.path).toEqual('probably_stolen/original/a.png')
+      expect(params.sha).toEqual('blobsha')
+      expect(params.branch).toEqual('main')
+      return { data: {} }
+    }) as any
+    await local.deleteRepoPath('probably_stolen/original/a.png')
+  })
   it('test parseUrl', () => {
     const customUrl = 'dfsafda'
     ins.customUrl = customUrl

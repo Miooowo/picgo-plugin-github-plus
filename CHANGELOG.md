@@ -1,3 +1,10 @@
+# [1.3.0] (2026-12-03)
+
+### Features
+
+* Sync remote GitHub images into the PicGo 3 album, including nested folders
+* Delete the remote file when a GitHub image is removed from the album
+
 # [1.2.0](https://github.com/zWingz/picgo-plugin-github-plus/compare/v1.1.9...v1.2.0) (2019-06-17)
 
 
